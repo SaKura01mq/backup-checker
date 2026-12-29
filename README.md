@@ -2,29 +2,19 @@
 
 检查已有备份能恢复哪些文件，只补存缺少的内容。支持组合多个文件夹和 ZIP，按内容识别改名文件和同名旧版本，并在新目录中还原和核对结果。桌面应用和 Python 模块都在本机运行。
 
-[下载 Windows 版本](https://github.com/zhangty51-ux/backup-checker/releases/latest) · [虚拟机测试记录](docs/verification.md) · [Python 示例](demo.py)
+[下载 Windows 版本](https://github.com/zhangty51-ux/backup-checker/releases/latest) · [测试摘要](docs/verification.md) · [Python 示例](demo.py)
 
 ## 选哪个版本
 
 | 文件名 | 用途 |
 | --- | --- |
-| `Yuben-1.0.0-windows-x64.exe` | 常规版。已在 Windows 11 宿主机通过自检 |
-| `Yuben-1.0.0-win7-x64.exe` | 兼容版。在 Windows 7 SP1 x64 虚拟机上完成三次还原，比对通过。仅建议离线处理可信数据 |
+| `Yuben-1.0.0-windows-x64.exe` | 常规版，已在 Windows 11 通过自检 |
+| `Yuben-1.0.0-win7-x64.exe` | Windows 7 SP1 兼容版，仅建议离线处理可信数据 |
 | `SHA256SUMS.txt` | 两个程序的 SHA-256 校验值，可用 PowerShell 的 `Get-FileHash` 核对 |
 
 下载对应的程序即可运行，无需安装 Python。请保留原件，先用一个小目录试还原。
 
-## 一分钟演练
-
-已有 Python 的用户可以在项目根目录执行 `python demo.py`。脚本在临时目录里创建 6 个样本文件和一个旧 ZIP，结束时自动清理。
-
-| 手里还剩什么 | 能还原多少 |
-| --- | --- |
-| 普通补包 | 4/6，缺少 `keep.txt` 和 `photo.bin` |
-| 普通补包和旧 ZIP | 6/6，只需额外保存 40 字节的去重内容 |
-| 要求再丢一份来源时生成的独立包 | 6/6，此例中不再依赖旧 ZIP |
-
-40 字节是需要补存的文件内容。补包还包含路径、摘要和 ZIP 结构，实际文件会更大。
+**需要独立恢复时，生成补包前请留空「备份来源」。** 添加了备份来源后，普通补包可能仍依赖这些文件夹或 ZIP。
 
 ## Windows 用法
 
@@ -35,7 +25,7 @@
 5. 点「生成补包」，选一个在原目录和备份目录之外的新文件名。生成时会重新扫描、回读包内数据、核对依赖的备份。完成后请保留程序提示需要的备份。
 6. 切换到「验证与还原」，选择补包和现存备份。可以排除一个来源后检查。点「还原到新目录」，选择一个父目录。程序会新建带「_还原」后缀的子目录，同名时自动加数字。只有读回核验通过才会交付这个目录。
 
-**保留补包和依赖的外部来源。** 补包是带内容索引的 ZIP，直接解压不能得到原目录结构。请通过余本恢复。手动解压、导入或运行来历不明的文件有风险。余本不会运行包内文件。
+补包是带内容索引的 ZIP。请通过「验证与还原」恢复目录结构，直接解压无法还原原始路径。
 
 ## 为什么会少存
 
@@ -59,9 +49,6 @@ from yuben import plan, recover
 stores = ["D:/旧版本.zip", "E:/素材存档"]
 r = plan("D:/当前项目", stores, tolerate=1)
 print("补存字节数", r.payload_bytes)
-for row in r.rows:
-    if row.packed:
-        print(row.path, row.size, row.copies)
 
 plan("D:/当前项目", stores, tolerate=1, output="F:/项目补包.zip")
 # 演练少掉第一个来源。恢复过程不需要原目录。
@@ -69,7 +56,7 @@ check = recover("F:/项目补包.zip", stores[1:])
 if not check.missing:
     recover("F:/项目补包.zip", stores[1:], destination="E:/演练结果")
 else:
-    print("仍缺少", check.missing)
+    print("仍缺少的文件数", len(check.missing))
 ~~~
 
 plan 返回的 packed 表示按当前策略应写入补包。recover 中的 packed 表示已从补包读回并验证。recover 未指定目标时只检查，不写文件。Report.rows 保存逐文件结果，folders 保存子目录，missing 列出补包和已选来源都无法提供的路径。
@@ -101,12 +88,12 @@ entries 收到一个 ExitStack。可用 stack.enter_context 打开需要在整�
 
 ## 运行和构建
 
-在 Windows 上使用包含 Tk 的 Python 运行桌面应用。核心和自动化测试只使用标准库。桌面测试使用隐藏窗口。
+在 Windows 上使用包含 Tk 的 Python 运行桌面应用。核心和自动化测试只使用标准库。`demo.py` 在临时目录中演练恢复，结束后自动清理样本。
 
 ~~~powershell
 python app.py
 python demo.py
-python -m unittest -v
+python -m unittest -q
 python app.py --self-test
 ~~~
 
