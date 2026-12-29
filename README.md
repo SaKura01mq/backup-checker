@@ -1,8 +1,8 @@
-# 余本 Yuben
+# 备份检查与恢复工具
 
-**检查已有备份能恢复哪些文件，只为缺少的内容再存一份。** 余本可以组合多个文件夹和 ZIP，按内容识别改名文件，找出同名旧版本，并在新目录中还原和复核结果。桌面应用和 Python 模块都在本机运行。
+检查已有备份能恢复哪些文件，只补存缺少的内容。支持组合多个文件夹和 ZIP，按内容识别改名文件和同名旧版本，并在新目录中还原和核对结果。桌面应用和 Python 模块都在本机运行。
 
-[下载 Windows 版本](https://github.com/zhangty51-ux/Yuben/releases/latest) · [虚拟机测试记录](docs/verification.md) · [Python 示例](demo.py)
+[下载 Windows 版本](https://github.com/zhangty51-ux/backup-checker/releases/latest) · [虚拟机测试记录](docs/verification.md) · [Python 示例](demo.py)
 
 ## 选哪个版本
 
