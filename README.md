@@ -2,7 +2,11 @@
 
 检查已有备份能恢复哪些文件，只补存缺少的内容。支持组合多个文件夹和 ZIP，按内容识别改名文件和同名旧版本，并在新目录中还原和核对结果。桌面应用和 Python 模块都在本机运行。
 
-[下载 Windows 版本](https://github.com/zhangty51-ux/backup-checker/releases/latest) · [测试摘要](docs/verification.md) · [Python 示例](demo.py)
+[下载 Windows 版本](https://github.com/SaKura01mq/backup-checker/releases/latest) · [测试摘要](docs/verification.md) · [Python 示例](demo.py) · [GPL-3.0](LICENSE)
+
+## 许可证
+
+本项目的原创代码采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）。允许商用和修改。分发受该许可约束的修改版时，须保留相关声明、标明修改，并按 GPL 第 3 版提供相应源码。第三方组件遵循各自的许可证。
 
 ## 选哪个版本
 
