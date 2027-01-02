@@ -4,7 +4,8 @@ import tempfile
 import tkinter as tk
 from pathlib import Path
 from queue import Queue, Empty
-from threading import Thread
+from threading import Thread, Event
+from concurrent.futures import CancelledError
 from tkinter import filedialog, ttk, messagebox
 
 from yuben import plan, recover
@@ -86,6 +87,8 @@ class App:
         actions = line()
         self.scan = button(actions, "开始检查", lambda: self.run(False), primary=True)
         self.write = button(actions, "", lambda: self.run(True))
+        self.pause = button(actions, "暂停", self.toggle_pause)
+        self.cancel = button(actions, "取消", self.stop)
         self.status = tk.Label(actions, text="", fg=GREEN, bg="white", anchor="e")
         self.status.pack(side="right")
         self.progress = ttk.Progressbar(main, mode="indeterminate")
@@ -98,6 +101,10 @@ class App:
         style.map("Treeview", background=[("selected", "#d6f3ed")], foreground=[("selected", INK)])
         bottom = tk.Frame(main, bg="white")
         bottom.pack(side="bottom", fill="x")
+        self.previous = button(bottom, "上一页", lambda: self.page(self.offset-250))
+        self.following = button(bottom, "下一页", lambda: self.page(self.offset+250))
+        self.counter = tk.Label(bottom, bg="white")
+        self.counter.pack(side="left")
         self.note = tk.StringVar()
         tk.Entry(bottom, textvariable=self.note, state="readonly", readonlybackground="white", fg="#506878",
                  relief="flat").pack(fill="x", pady=8)
@@ -129,7 +136,7 @@ class App:
         self.restore = restore
         for i, b in enumerate(self.tabs):
             b.config(bg=NAVY if i == restore else SOFT, fg="white" if i == restore else INK)
-        self.explain.config(text=("选择余本生成的补包和仍可用的备份。无需原目录。还原时请指定一个全新的文件夹名称。"
+        self.explain.config(text=("选择余本生成的补包和仍可用的备份。无需原目录。还原时会新建子目录。"
                                   if restore else "选择原目录和已有备份，查看缺少哪些内容。补包依赖匹配的备份。未添加来源时制作完整包。"))
         self.pick.config(text="选择补包" if restore else "选择原目录")
         self.write.config(text="还原到新目录…" if restore else "生成补包…")
@@ -140,6 +147,11 @@ class App:
     def clear(self):
         self.tree.delete(*self.tree.get_children())
         self.status.config(text="等待读取")
+        self.order = []
+        self.offset = 0
+        self.counter.config(text="")
+        for b in (self.previous, self.following, self.pause, self.cancel):
+            b.config(state="disabled")
         self.note.set("同一硬盘中的多个来源可能同时丢失。请将补包与备份分开保管。")
         self.report = None
 
@@ -165,6 +177,29 @@ class App:
             self.sources.pop(i)
             self.list.delete(i)
             self.clear()
+
+    def toggle_pause(self):
+        if self.running.is_set():
+            self.running.clear()
+            self.pause.config(text="继续")
+            self.status.config(text="暂停中")
+        else:
+            self.running.set()
+            self.pause.config(text="暂停")
+
+    def stop(self):
+        self.cancelled.set()
+        self.running.set()
+        self.pause.config(state="disabled")
+        self.cancel.config(state="disabled")
+        self.status.config(text="正在取消并清理临时文件…")
+
+    def checkpoint(self, phase=None, done=0, total=0):
+        self.running.wait()
+        if self.cancelled.is_set():
+            raise CancelledError()
+        if phase:
+            self.current = phase, done, total
 
     def run(self, write):
         if not self.item:
@@ -192,12 +227,20 @@ class App:
         for b in self.controls:
             b.config(state="disabled")
         self.status.config(text="正在逐个读取并核对内容…")
+        self.cancelled = Event()
+        self.running = Event()
+        self.running.set()
+        self.current = ("准备", 0, 0)
+        self.pause.config(state="normal", text="暂停")
+        self.cancel.config(state="normal")
+        self.progress.config(mode="indeterminate")
         self.progress.start(14)
         args = (self.item, tuple(self.sources))
         loss = int(self.loss.get())
         def work():
             try:
-                result = recover(*args, target) if self.restore else plan(*args, loss, target)
+                result = (recover(*args, target, progress=self.checkpoint) if self.restore
+                          else plan(*args, loss, target, progress=self.checkpoint))
                 self.results.put((result, target))
             except Exception as error:
                 self.results.put((error,None))
@@ -208,6 +251,17 @@ class App:
         try:
             result, target = self.results.get_nowait()
         except Empty:
+            if self.running.is_set() and not self.cancelled.is_set():
+                phase, done, total = self.current
+                text = f"{phase}  {done}"
+                if total:
+                    text += f" / {total}"
+                    self.progress.stop()
+                    self.progress.config(mode="determinate", maximum=total, value=done)
+                elif str(self.progress["mode"]) != "indeterminate":
+                    self.progress.config(mode="indeterminate", maximum=100)
+                    self.progress.start(14)
+                self.status.config(text=text)
             self.root.after(60, self.poll)
             return
         self.busy = False
@@ -216,6 +270,11 @@ class App:
             b.config(state="normal")
         if self.restore:
             self.policy.config(state="disabled")
+        self.clear()
+        self.pause.config(text="暂停")
+        if isinstance(result, CancelledError):
+            self.status.config(text="已取消")
+            return
         if isinstance(result, Exception):
             self.status.config(text="未完成，请查看提示")
             messagebox.showerror("未完成",str(result))
@@ -231,8 +290,27 @@ class App:
 
     def display(self, report):
         self.report = report
-        order = sorted(enumerate(report.rows),key=lambda pair:(bool(pair[1].copies),not pair[1].packed))
-        for i, row in order:
+        self.order = sorted(range(len(report.rows)), key=lambda i: (
+            bool(report.rows[i].copies), not report.rows[i].packed))
+        self.page(0)
+        total = len(report.rows)
+        if self.restore:
+            text = f"可还原 {total-len(report.missing)} / {total} 个文件"
+        else:
+            text = f"满足要求 {sum(not r.packed for r in report.rows)} / {total}    ·    需补存 {size(report.payload_bytes)}"
+        self.status.config(text=text)
+        self.note.set("选中一行查看路径和匹配的来源。补存量按相同内容去重，未计压缩和清单。")
+
+    def page(self, offset):
+        self.offset = offset
+        end = min(offset+250, len(self.order))
+        self.previous.config(state="normal" if offset else "disabled")
+        self.following.config(state="normal" if end < len(self.order) else "disabled")
+        self.counter.config(text=f"{offset+1}–{end} / {len(self.order)}" if end else "")
+        self.tree.delete(*self.tree.get_children())
+        self.tree.yview_moveto(0)
+        for i in self.order[offset:end]:
+            row = self.report.rows[i]
             if self.restore:
                 state = "补包内已验证" if row.packed else ("备份可提供" if row.copies else "缺少内容")
                 need = not (row.packed or row.copies)
@@ -242,19 +320,13 @@ class App:
                          "同名内容不同，需补存" if row.same_name else "未找到，需补存")
             self.tree.insert("", "end", iid=str(i), values=(row.path,size(row.size),len(row.copies),state),
                              tags=("need" if need else "ok",))
-        total = len(report.rows)
-        if self.restore:
-            text = f"可还原 {total-len(report.missing)} / {total} 个文件"
-        else:
-            text = f"满足要求 {sum(not r.packed for r in report.rows)} / {total}    ·    需补存 {size(report.payload_bytes)}"
-        self.status.config(text=text)
-        self.note.set("选中一行查看路径和匹配的来源。补存量按相同内容去重，未计压缩和清单。")
 
     def detail(self, event):
         items = self.tree.selection()
         if items and self.report:
             row = self.report.rows[int(items[0])]
-            self.note.set(row.path+"    |    "+("  ·  ".join(row.copies) or "无匹配的外部来源"))
+            self.note.set(row.path+"    |    "+("包内数据已验证" if self.restore and row.packed else
+                "  ·  ".join(row.copies) or "无匹配的外部来源"))
 
 
 def smoke(root, app):

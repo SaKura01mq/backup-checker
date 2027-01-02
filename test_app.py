@@ -56,3 +56,36 @@ class Desktop(unittest.TestCase):
             self.assertEqual((base/"测试_还原"/"一.txt").read_bytes(),b"ok")
             messages.showerror.assert_not_called()
             self.assertEqual(messages.showinfo.call_count,2)
+
+    def test_pages_and_cancel_paused_scan(self):
+        from yuben import Report, Row
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        app = App(root)
+        rows = [Row(str(i), 0, "a"*64, (), False, True) for i in range(251)]
+        app.display(Report(rows, [], 0))
+        self.assertEqual(len(app.tree.get_children()), 250)
+        app.following.invoke()
+        self.assertEqual(app.tree.get_children(), ("250",))
+        app.previous.invoke()
+        self.assertEqual(app.tree.get_children()[0], "0")
+        with tempfile.TemporaryDirectory() as folder, patch("app.messagebox") as messages:
+            app.item = folder
+            for i in range(50):
+                (Path(folder)/str(i)).touch()
+            app.scan.invoke()
+            app.pause.invoke()
+            self.assertFalse(app.running.is_set())
+            app.pause.invoke()
+            self.assertTrue(app.running.is_set())
+            app.pause.invoke()
+            app.cancel.invoke()
+            deadline = time.monotonic()+5
+            while app.busy and time.monotonic()<deadline:
+                root.update()
+                time.sleep(.01)
+            self.assertFalse(app.busy)
+            self.assertEqual(app.status["text"], "已取消")
+            self.assertIsNone(app.report)
+            messages.showerror.assert_not_called()

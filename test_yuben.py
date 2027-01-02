@@ -118,5 +118,47 @@ class Recovery(unittest.TestCase):
         self.assertFalse(self.pack.exists())
 
 
+    def test_full_package_never_opens_sources(self):
+        plan(self.original, [self.a], 1, self.pack)
+        unavailable = Source("offline", lambda stack: self.fail("opened unused source"))
+        sources = [self.p/"removed", unavailable]
+        self.assertFalse(recover(self.pack, sources).missing)
+        recover(self.pack, sources, self.out)
+        self.assertEqual(plan(self.original).rows, plan(self.out).rows)
+
+    def test_partial_ignores_missing_source_and_packed_sizes(self):
+        plan(self.original, [self.a], output=self.pack)
+        self.a.rename(self.p/"moved")
+        self.assertEqual(recover(self.pack, [self.a]).missing, ["b"])
+        unused = Entry("old", 3, lambda: self.fail("read packed size"))
+        source = Source("extra", lambda stack: [unused])
+        recover(self.pack, [self.a, source, self.b], self.out)
+        self.assertEqual((self.out/"b").read_bytes(), b"second")
+
+    def test_cancel_cleans_staging(self):
+        from concurrent.futures import CancelledError
+        def cancel(phase=None, done=0, total=0):
+            if phase in ("写入补包", "还原文件") and done == 1:
+                raise CancelledError()
+        before = set(self.p.iterdir())
+        with self.assertRaises(CancelledError):
+            plan(self.original, output=self.pack, progress=cancel)
+        self.assertEqual(set(self.p.iterdir()), before)
+        plan(self.original, output=self.pack)
+        with self.assertRaises(CancelledError):
+            recover(self.pack, destination=self.out, progress=cancel)
+        self.assertEqual(set(self.p.iterdir()), before | {self.pack})
+
+    def test_parallel_hash_and_same_size_edit(self):
+        for i in range(300):
+            (self.original/str(i)).write_bytes(str(i).encode())
+        def change(stack):
+            (self.original/"123").write_bytes(b"abc")
+            return []
+        with self.assertRaises(ValueError):
+            plan(self.original, [Source("change", change)], output=self.pack)
+        self.assertFalse(self.pack.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
